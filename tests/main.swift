@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 typealias D = PolitiqueNavigation.Destination
@@ -117,3 +118,54 @@ let restes = (try? FileManager.default.contentsOfDirectory(atPath: bancGardees.p
 exiger(!restes.contains { $0.hasSuffix(".json") || $0.hasSuffix(".m4a") }, "des fichiers restent : \(restes)")
 try? FileManager.default.removeItem(at: bancGardees)
 print("\(gardeesValides) contrôles des réunions gardées validés")
+
+// La réunion du panneau LUE pour le compte rendu (1.1.19) : la salle des réunions EN LIGNE seulement
+// (le propriétaire, 05/12/2026 : « non en salle ni relecture »), la taille de la prise, et la grille
+// de luminances — ligne à ligne depuis le HAUT, comme la salle du site la lit.
+var lectureValides = 0
+func lecture(_ condition: Bool, _ message: String) {
+    precondition(condition, "Lecture de la réunion : " + message)
+    lectureValides += 1
+}
+for (adresse, attendu) in [
+    ("https://lerapporteur.com/enregistrer?mode=ligne", true),
+    ("https://lerapporteur.com/en/enregistrer?mode=ligne", true),
+    ("https://lerapporteur.com/pt/enregistrer?langue=pt&mode=ligne", true),
+    ("https://lerapporteur.com/enregistrer?mode=salle", false),
+    ("https://lerapporteur.com/enregistrer?mode=relecture", false),
+    ("https://lerapporteur.com/enregistrer", false),
+    ("https://lerapporteur.com/enregistrer?mode=lignes", false),
+    ("https://lerapporteur.com/mobile?mode=ligne", false),
+    ("https://lerapporteur.com/compte?retour=/enregistrer&mode=ligne", false),
+] {
+    lecture(LectureReunion.salleEnLigne(URL(string: adresse)) == attendu, "salle en ligne ? \(adresse)")
+}
+lecture(!LectureReunion.salleEnLigne(nil), "sans page, pas de salle")
+
+// La taille de la prise : jamais plus de 1 280 points d'image de grand côté ; une petite vue, telle quelle.
+let demandee = LectureReunion.largeurDePrise(largeur: 390, hauteur: 480, echelle: 3)
+lecture(abs(demandee * 3 * 480 / 390 - 1280) < 1, "un panneau de 390 × 480 à l'échelle 3 donne 1 280 de haut (\(demandee))")
+lecture(LectureReunion.largeurDePrise(largeur: 300, hauteur: 200, echelle: 2) == 300, "une petite vue n'est pas réduite")
+lecture(LectureReunion.largeurDePrise(largeur: 0, hauteur: 0, echelle: 3) == 0, "une vue sans taille")
+
+// La grille : une image dont la moitié HAUTE est blanche et la moitié basse noire.
+func imageHautBlanc() -> CGImage {
+    let largeur = 192, hauteur = 108
+    let contexte = CGContext(data: nil, width: largeur, height: hauteur, bitsPerComponent: 8, bytesPerRow: 0,
+                             space: CGColorSpaceCreateDeviceRGB(),
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    contexte.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+    contexte.fill(CGRect(x: 0, y: 0, width: largeur, height: hauteur))
+    // Les ordonnées de CoreGraphics montent : la moitié haute commence à mi-hauteur.
+    contexte.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+    contexte.fill(CGRect(x: 0, y: hauteur / 2, width: largeur, height: hauteur / 2))
+    return contexte.makeImage()!
+}
+let grilleEssai = LectureReunion.grille(de: imageHautBlanc())!
+lecture(grilleEssai.count == LectureReunion.largeurGrille * LectureReunion.hauteurGrille, "la grille fait 96 × 54 octets (\(grilleEssai.count))")
+let enHaut = Int(grilleEssai[LectureReunion.largeurGrille * 5 + 48])
+let enBas = Int(grilleEssai[LectureReunion.largeurGrille * 48 + 48])
+lecture(enHaut > 220 && enBas < 35, "le haut de l'image est en tête de la grille (haut \(enHaut), bas \(enBas))")
+lecture(abs(LectureReunion.moyenne(grilleEssai) - 127) < 14, "la moyenne d'une image mi-blanche mi-noire (\(LectureReunion.moyenne(grilleEssai)))")
+lecture(LectureReunion.moyenne(Data()) == 0, "une grille vide")
+print("\(lectureValides) contrôles de la lecture de la réunion validés")

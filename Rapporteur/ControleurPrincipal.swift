@@ -53,6 +53,17 @@ final class ControleurPrincipal: UIViewController, WKNavigationDelegate, WKUIDel
         pont.surSonReunion = { [weak self] capter, niveau in self?.panneau.capter(capter, niveau: niveau) }
         pont.surParoleReunion = { [weak self] parler, niveau in self?.panneau.parler(parler, niveau: niveau) }
         pont.surVoixReunion = { [weak self] morceau, taux in self?.panneau.voix(morceau, taux: taux) }
+        // La réunion du panneau LUE pour le compte rendu (1.1.19) : la salle demande un
+        // regard, puis l'image de l'écran qu'elle garde ; panneau fermé, il n'y a rien.
+        pont.surRegarderReunion = { [weak self] jeton, suite in
+            guard let self = self, self.panneauOuvert else { suite(nil); return }
+            self.panneau.regarder(jeton: jeton, suite)
+        }
+        pont.surImageReunion = { [weak self] jeton in
+            guard let self = self, self.panneauOuvert else { return nil }
+            return self.panneau.image(jeton: jeton)
+        }
+        pont.surOublierPrise = { [weak self] in self?.panneau.oublierPrise() }
         panneau.surSon = { [weak self] morceau, taux in
             self?.pont.direReunion("rapporteurSonReunion", "recevoir", "'\(morceau)',\(taux)")
         }
@@ -92,6 +103,11 @@ final class ControleurPrincipal: UIViewController, WKNavigationDelegate, WKUIDel
     override func viewDidLoad() {
         super.viewDidLoad()
         chargerAccueil()
+        #if DEBUG
+        // Banc de la lecture de la réunion (EssaiLecture) : `-essaiLecture 1`, jamais dans une
+        // construction publiée.
+        if EssaiLecture.demande { EssaiLecture.lancer(dans: view) }
+        #endif
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { panneauOuvert ? .lightContent : .default }

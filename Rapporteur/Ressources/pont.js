@@ -84,6 +84,32 @@
       } catch (e) { /* l'application est partie */ }
     },
     _etatReunion: function (etat) { etatReunion.possible = Boolean(etat && etat.possible); },
+    /* La réunion ouverte dans le panneau, LUE pour écrire juste les noms et les chiffres du
+       compte rendu (1.1.19), comme sur Android 1.1.20. La salle demande un REGARD : l'application
+       photographie le panneau — lui seul — et la réponse revient par
+       window.rapporteurEcranReunion.vue(jeton, grille de luminances en base 64), vide quand il
+       n'y a rien à lire (aucun enregistrement, panneau fermé, page qui n'est pas une réunion,
+       salle qui n'est pas celle des réunions en ligne). Puis, pour l'écran que la salle garde,
+       l'image entière de CE regard : window.rapporteurEcranReunion.image(jeton, Blob, type). */
+    regarderReunion: function (jeton) {
+      var rendre = function (grille) {
+        if (window.rapporteurEcranReunion) { window.rapporteurEcranReunion.vue(jeton, grille); }
+      };
+      appeler("regarderReunion", { jeton: Number(jeton) })
+        .then(function (r) { rendre(r && typeof r.vue === "string" ? r.vue : ""); })
+        .catch(function () { rendre(""); });
+    },
+    imageReunion: function (jeton) {
+      var rendre = function (image, type) {
+        if (window.rapporteurEcranReunion) { window.rapporteurEcranReunion.image(jeton, image, type); }
+      };
+      appeler("imageReunion", { jeton: Number(jeton) })
+        .then(function (r) {
+          var type = r && typeof r.type === "string" ? r.type : "";
+          if (type && r.octets && r.octets.length) { rendre(new Blob(r.octets, { type: type }), type); } else { rendre("", ""); }
+        })
+        .catch(function () { rendre("", ""); });
+    },
     /* Écouteurs ou AirPods (1.1.13) : avec eux, l'interprète écoute la salle par le micro
        de l'iPhone, que l'application prend elle-même (WebKit prendrait celui des AirPods) ;
        le son arrive par window.rapporteurMicroInterprete. Pendant un enregistrement (1.1.14),
