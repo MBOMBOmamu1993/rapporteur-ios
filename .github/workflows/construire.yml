@@ -12,9 +12,17 @@ on:
   workflow_dispatch:
     inputs:
       xcode:
-        description: "Version de Xcode à essayer, ex. 27.0 (vide : la plus récente de l'image)"
+        description: "Version de Xcode à essayer, ex. 27.2 ou « dernier » (vide : celle de la publication)"
         required: false
         default: ""
+
+env:
+  # Le Xcode de la publication (publier.yml porte la même valeur). Le SDK iOS 27 qu'Apple exige à
+  # partir d'avril 2027 (ITMS-90725), mais PAS plus récent que le 27.0 pour l'instant : à partir du
+  # SDK 27.1, l'iPhone Duo affiche l'application bord à bord et la pastille d'état de son écran
+  # extérieur (heure, wifi) recouvre la page, qui n'y est pas adaptée. Avec le 27.0, la colonne
+  # d'état reste réservée. Comparé dans les runs 56 (Xcode 27.0) et 57 (Xcode 27.2) du 05/12/2026.
+  XCODE_RETENU: "27.0"
 
 jobs:
   simulateur:
@@ -22,12 +30,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # « iPhone » = un iPhone ordinaire ; « iPhone Duo » = le pliable, que le SDK iOS 27
-        # affiche en plein écran (le SDK 26 le laissait centré, entouré de vide).
+        # « iPhone » = un iPhone ordinaire ; « iPhone Duo » = le pliable (ses deux écrans sont
+        # photographiés), que le SDK iOS 27 affiche en plein écran — le SDK 26 le laissait
+        # centré, entouré de vide.
         appareil: [iPhone, iPhone Duo, iPad]
-    # Xcode 27 : Apple n'accepte plus, à partir d'avril 2027, qu'un build fait avec le SDK
-    # iOS 27 ou plus récent (avertissement ITMS-90725). On compile et on essaie ici avec le
-    # même Xcode que la publication.
+    # L'image de GitHub qui porte Xcode 27 ; on compile et on essaie ici avec le même Xcode
+    # que la publication.
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -38,20 +46,24 @@ jobs:
           XCODE_VOULU: ${{ inputs.xcode }}
         run: |
           ls -d /Applications/Xcode*.app
-          # Le plus récent d'après son VRAI numéro de version : les noms trompent
-          # (« Xcode_27.app » est le 27.0, pas le dernier).
+          # Les Xcode de l'image, rangés d'après leur VRAI numéro de version, lu dans
+          # version.plist : les noms trompent (« Xcode_27.app » est le 27.0, pas le dernier).
           installes="$(for x in /Applications/Xcode_*.app; do
             v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$x/Contents/version.plist" 2>/dev/null)" || continue
             printf '%s\t%s\n' "$v" "$x"
           done | sort -V)"
-          dernier="$(printf '%s\n' "$installes" | tail -1 | cut -f2)"
-          # Lancé à la main avec une version (pour comparer deux SDK) : celle-là, ou rien.
-          if [ -n "$XCODE_VOULU" ]; then
+          # Celui de la publication ; lancé à la main, une autre version ou « dernier », pour
+          # comparer deux SDK. Une version absente de l'image arrête tout : on ne glisse jamais
+          # en silence vers un autre SDK.
+          voulu="${XCODE_VOULU:-$XCODE_RETENU}"
+          if [ "$voulu" = "dernier" ]; then
+            choisi="$(printf '%s\n' "$installes" | tail -1 | cut -f2)"
+          else
             # « 27.0 » et « 27 » désignent le même Xcode : on compare sans les « .0 » de fin.
-            dernier="$(printf '%s\n' "$installes" | awk -F'\t' -v v="$XCODE_VOULU" 'function net(s) { sub(/(\.0)+$/, "", s); return s } net($1) == net(v) { print $2 }' | tail -1)"
-            [ -n "$dernier" ] || { echo "::error::Xcode $XCODE_VOULU n'est pas installé sur cette image."; exit 1; }
+            choisi="$(printf '%s\n' "$installes" | awk -F'\t' -v v="$voulu" 'function net(s) { sub(/(\.0)+$/, "", s); return s } net($1) == net(v) { print $2 }' | tail -1)"
           fi
-          sudo xcode-select -s "$dernier"
+          [ -n "$choisi" ] || { echo "::error::Xcode $voulu n'est pas installé sur cette image."; exit 1; }
+          sudo xcode-select -s "$choisi"
           xcodebuild -version
           echo "SDK iOS : $(xcrun --sdk iphoneos --show-sdk-version)"
 
@@ -77,6 +89,32 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             RAPPORTEUR_EQUIPE= \
             -quiet
+
+      - name: Archiver pour un appareil, sans signer — ce que fera la publication
+        if: matrix.appareil == 'iPhone'
+        run: |
+          # La même commande que publier.yml, sans l'équipe ni le téléversement : la construction
+          # « Release » vers un appareil doit passer ICI, avec ce Xcode, avant le jour de publier.
+          xcodebuild archive \
+            -project Rapporteur.xcodeproj \
+            -scheme Rapporteur \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Rapporteur.xcarchive \
+            RAPPORTEUR_EQUIPE= \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+          # Le SDK que porterait l'application publiée : c'est lui qu'Apple regarde (ITMS-90725).
+          fiche=build/Rapporteur.xcarchive/Products/Applications/Rapporteur.app/Info.plist
+          plutil -p "$fiche" | grep -E "DTSDKName|DTXcode\"|DTPlatformVersion|MinimumOSVersion"
+          sdk="$(plutil -extract DTSDKName raw "$fiche")"
+          case "$sdk" in
+            iphoneos2[7-9]*|iphoneos[3-9][0-9]*) echo "SDK de l'archive : $sdk" ;;
+            *) echo "::error::L'archive porte le SDK $sdk : Apple demande le SDK iOS 27 ou plus récent."; exit 1 ;;
+          esac
 
       - name: Vérifier le paquet
         run: |

@@ -21,12 +21,20 @@ on:
         required: true
         default: "1.0.0"
 
+env:
+  # Le Xcode de la publication (construire.yml porte la même valeur, et c'est avec lui que la
+  # PR est essayée dans les simulateurs). Le SDK iOS 27 qu'Apple exige à partir d'avril 2027
+  # (avertissement ITMS-90725, reçu pour le build 23 de la 1.1.19, compilé avec le SDK 26.2 de
+  # l'image macos-15), mais PAS plus récent que le 27.0 pour l'instant : à partir du SDK 27.1,
+  # l'iPhone Duo affiche l'application bord à bord et la pastille d'état de son écran extérieur
+  # (heure, wifi) recouvre la page, qui n'y est pas adaptée. Avec le 27.0, la colonne d'état
+  # reste réservée. Avant de monter cette valeur : lancer « Construire » à la main avec la
+  # nouvelle version et regarder les captures de l'iPhone Duo.
+  XCODE_RETENU: "27.0"
+
 jobs:
   archiver:
     name: Archiver, signer, téléverser
-    # Xcode 27 : à partir d'avril 2027, App Store Connect n'accepte plus qu'un build fait
-    # avec le SDK iOS 27 ou plus récent (avertissement ITMS-90725, reçu pour le build 23
-    # de la 1.1.19, compilé avec le SDK 26.2 de l'image macos-15).
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -34,18 +42,19 @@ jobs:
 
       - name: Choisir Xcode
         run: |
-          # Le PLUS RÉCENT des Xcode installés, jamais une version épinglée :
-          # l'image GitHub ne garde que les runtimes de simulateur du Xcode
-          # courant, et un Xcode plus ancien fait échouer actool sur le
-          # catalogue d'icônes (« No simulator runtime version … available »),
-          # alors même que nous compilons pour un appareil.
-          # Le plus récent d'après son VRAI numéro de version : les noms trompent
-          # (« Xcode_27.app » est le 27.0, pas le dernier).
-          dernier="$(for x in /Applications/Xcode_*.app; do
+          # Les Xcode de l'image, d'après leur VRAI numéro de version, lu dans version.plist :
+          # les noms trompent (« Xcode_27.app » est le 27.0, pas le dernier). L'image xcode-27
+          # garde les runtimes de simulateur de chacun, ce qu'actool exige même pour compiler
+          # vers un appareil (« No simulator runtime version … available », rencontré naguère
+          # avec un Xcode ancien sur une image qui n'avait que le runtime du plus récent).
+          # Une version absente de l'image arrête tout : on ne publie jamais avec un autre SDK
+          # que celui qui a été essayé.
+          choisi="$(for x in /Applications/Xcode_*.app; do
             v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$x/Contents/version.plist" 2>/dev/null)" || continue
             printf '%s\t%s\n' "$v" "$x"
-          done | sort -V | tail -1 | cut -f2)"
-          if [ -n "$dernier" ]; then sudo xcode-select -s "$dernier"; fi
+          done | sort -V | awk -F'\t' -v v="$XCODE_RETENU" 'function net(s) { sub(/(\.0)+$/, "", s); return s } net($1) == net(v) { print $2 }' | tail -1)"
+          [ -n "$choisi" ] || { echo "::error::Xcode $XCODE_RETENU n'est pas installé sur cette image."; exit 1; }
+          sudo xcode-select -s "$choisi"
           xcodebuild -version
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "SDK iOS : $sdk"
