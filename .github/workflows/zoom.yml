@@ -20,3 +20,5 @@ jobs:
         run: NODE_PATH="$RUNNER_TEMP/zoom-test/node_modules" node tests/essai-zoom.mjs
       - name: Tester la réserve de la voix de l'interprète dans la réunion
         run: NODE_PATH="$RUNNER_TEMP/zoom-test/node_modules" node tests/essai-reserve.mjs
+      - name: Tester le pont de la lecture de la réunion (regarderReunion, imageReunion)
+        run: node tests/essai-pont-lecture.mjs

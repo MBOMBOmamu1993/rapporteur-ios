@@ -133,8 +133,67 @@ final class PanneauReunion: UIView, WKNavigationDelegate, WKUIDelegate, WKScript
     func vider() {
         priseReunion = false
         paroleReunion = false
+        oublierPrise()
         reunion.stopLoading()
         reunion.load(URLRequest(url: URL(string: "about:blank")!))
+    }
+
+    // MARK: - La réunion LUE pour le compte rendu (iPhone 1.1.19)
+
+    /*
+     * Le propriétaire, 05/12/2026 : « lance le travail des applications android et iphone ».
+     * La salle demande un regard ; le panneau se photographie lui-même — la vue web de la
+     * réunion, rien d'autre de l'iPhone — et rend la grille de luminances de l'image, qu'il
+     * garde le temps que la salle décide. Voir LectureReunion pour le pourquoi et le calcul.
+     */
+    private var dernierePrise: UIImage?
+    private var jetonPrise = 0
+
+    /// Photographie une vue web, réduite à `LectureReunion.coteMax` points d'image de grand côté.
+    static func prendre(_ vue: WKWebView, _ suite: @escaping (UIImage?) -> Void) {
+        let reglage = WKSnapshotConfiguration()
+        reglage.snapshotWidth = NSNumber(value: LectureReunion.largeurDePrise(
+            largeur: Double(vue.bounds.width), hauteur: Double(vue.bounds.height),
+            echelle: Double(UIScreen.main.scale)))
+        vue.takeSnapshot(with: reglage) { image, _ in suite(image) }
+    }
+
+    /// La salle demande un regard : la grille de luminances du panneau, en base 64 — ou nil
+    /// quand il n'y a rien à lire (panneau caché, page qui n'est pas une réunion).
+    func regarder(jeton: Int, _ suite: @escaping (String?) -> Void) {
+        guard possible, !isHidden, window != nil,
+              reunion.bounds.width >= 64, reunion.bounds.height >= 64 else {
+            oublierPrise()
+            suite(nil)
+            return
+        }
+        Self.prendre(reunion) { [weak self] image in
+            guard let self = self else { suite(nil); return }
+            // Entre la demande et l'image, le panneau a pu se fermer ou changer de page.
+            guard let image = image, let points = image.cgImage, self.possible, !self.isHidden,
+                  let grille = LectureReunion.grille(de: points) else {
+                self.oublierPrise()
+                suite(nil)
+                return
+            }
+            self.dernierePrise = image
+            self.jetonPrise = jeton
+            suite(grille.base64EncodedString())
+        }
+    }
+
+    /// L'image entière du regard `jeton` — le dernier seulement —, en JPEG ; nil s'il n'est plus là.
+    func image(jeton: Int) -> Data? {
+        guard jeton != 0, jeton == jetonPrise, possible, !isHidden, let image = dernierePrise,
+              let donnees = image.jpegData(compressionQuality: 0.6),
+              donnees.count <= LectureReunion.poidsMax else { return nil }
+        return donnees
+    }
+
+    /// Plus lieu de lire (panneau fermé, enregistrement fini) : l'image gardée est oubliée.
+    func oublierPrise() {
+        dernierePrise = nil
+        jetonPrise = 0
     }
 
     // MARK: - Le son de la réunion, pour l'interprète (iPhone 1.1.13)

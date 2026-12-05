@@ -31,7 +31,7 @@ jobs:
 
       - name: Tester les cadres Cloudflare, la connexion, les liens de réunion et les réunions gardées
         run: |
-          swiftc Rapporteur/PolitiqueNavigation.swift Rapporteur/LiensReunion.swift Rapporteur/ReunionsGardees.swift tests/main.swift -o /tmp/rapporteur-navigation-tests
+          swiftc Rapporteur/PolitiqueNavigation.swift Rapporteur/LiensReunion.swift Rapporteur/ReunionsGardees.swift Rapporteur/LectureReunion.swift tests/main.swift -o /tmp/rapporteur-navigation-tests
           /tmp/rapporteur-navigation-tests
 
       - name: Installer XcodeGen
@@ -93,6 +93,33 @@ jobs:
           # Le journal de l'application, pour lire une erreur éventuelle.
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Rapporteur"' --style compact > captures/journal.txt 2>&1 || true
           tail -40 captures/journal.txt || true
+
+      - name: Banc de la lecture de la réunion — la photo d'une vue web prend-elle une vidéo ?
+        run: |
+          # La réunion du panneau LUE pour le compte rendu (1.1.19). L'application, relancée avec
+          # `-essaiLecture 1` (construction de débogage), pose une vue web d'essai et la photographie
+          # par le même geste que le panneau : d'abord du texte sur fond sombre, puis une diapositive
+          # claire jouée EN VIDÉO — comme l'écran partagé de Teams, Zoom ou Meet — sur une page noire.
+          xcrun simctl terminate "$UDID" com.lerapporteur.mobile || true
+          sleep 2
+          xcrun simctl launch "$UDID" com.lerapporteur.mobile -essaiLecture 1
+          sleep 24
+          xcrun simctl io "$UDID" screenshot captures/3-essai-lecture.png
+          xcrun simctl spawn "$UDID" log show --last 2m --predicate 'process == "Rapporteur" AND eventMessage CONTAINS "LECTURE essai"' --style compact > captures/lecture.txt 2>&1 || true
+          cat captures/lecture.txt
+          python3 - <<'PY'
+          import re
+          journal = open("captures/lecture.txt", encoding="utf-8", errors="replace").read()
+          page = re.search(r"LECTURE essai page moyenne=(\d+) image=(\d+)x(\d+) jpeg=(\d+) FIN", journal)
+          video = re.search(r"LECTURE essai video moyenne=(\d+) image=(\d+)x(\d+) jpeg=(\d+) FIN", journal)
+          assert page and video, "le banc n'a pas rendu ses deux verdicts"
+          print("page :", page.groups(), "— vidéo :", video.groups())
+          assert int(page.group(1)) < 110, "la page de texte sur fond sombre devrait donner une grille sombre"
+          assert int(video.group(1)) > 170, "la vidéo n'est pas dans la photo de la vue web (moyenne %s : du noir)" % video.group(1)
+          assert max(int(video.group(2)), int(video.group(3))) <= 1290, "l'image dépasse 1 280 points de grand côté"
+          assert int(video.group(4)) > 2000, "l'image JPEG est vide"
+          print("la photo de la vue web prend bien la vidéo")
+          PY
 
       - name: Garder les captures
         if: always()

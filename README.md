@@ -15,6 +15,36 @@ archive, signe et téléverse le build — sans TestFlight, directement attachab
 
 ## Architecture
 
+### Version 1.1.19 — la réunion ouverte dans Rapporteur est lue
+
+Le propriétaire, 05/12/2026 : « lance le travail des applications android et iphone », puis
+« uniquement pour des réunions en ligne ouvertes dans l'application Rapporteur, et non en salle
+ni relecture ». Les noms et les chiffres ne sont pas dans le son : ils sont écrits sur les
+diapositives que la réunion montre. Le site les lit déjà au navigateur et dans l'application de
+bureau ; sur iPhone, une page ne voit ni onglet ni écran.
+
+- Le pont offre deux gestes de plus, les mêmes que sur Android 1.1.20 : `regarderReunion(jeton)`
+  et `imageReunion(jeton)` (`pont.js`). La salle du site (`js/ecran-lu.js`, `suivreParPrises`)
+  demande un regard toutes les deux secondes ; le panneau se photographie lui-même
+  (`PanneauReunion.prendre` : `takeSnapshot` de la vue web de la réunion), garde l'image, et rend
+  une grille de 96 × 54 luminances (`LectureReunion.grille`). La salle juge si l'écran a changé
+  puis tenu, et ne redemande l'image entière (JPEG, 1 280 points au plus) que de l'écran qu'elle
+  garde.
+- Ce n'est PAS un enregistrement de l'écran (ni ReplayKit, ni autorisation de plus) : seul le
+  panneau de la réunion est pris — rien d'autre de l'iPhone, aucune autre application.
+- Les serrures, dans l'application : notre page seule ; la salle des réunions EN LIGNE
+  (`…/enregistrer?mode=ligne`, `LectureReunion.salleEnLigne` — jamais en salle ni en relecture) ;
+  pendant un enregistrement (`enregistreur.enCours`) ; panneau ouvert sur un service de réunion
+  connu. Hors de là, la grille rendue est vide et l'image gardée est oubliée.
+- Une application d'avant n'offre pas ces gestes : le site ne propose alors rien et ne lit rien.
+
+Bancs : `tests/main.swift` (la salle en ligne, la taille de la prise, la grille — dans
+`Construire`) ; `node tests/essai-pont-lecture.mjs` (le pont côté page, application simulée — dans
+`Circuit audio Zoom`) ; et, dans l'iPhone simulé de `Construire`, l'application lancée avec
+`-essaiLecture 1` (`EssaiLecture`, débogage seulement) photographie une vue web d'essai dont la
+diapositive est jouée EN VIDÉO, comme l'écran partagé de Teams, Zoom ou Meet : le workflow échoue
+si la vidéo n'est pas dans la photo. Non essayé : un vrai iPhone, une vraie réunion.
+
 ### Correction Zoom préparée le 21 octobre 2026
 
 La prise fournit à Zoom le micro mélangé à la traduction dès `getUserMedia`,

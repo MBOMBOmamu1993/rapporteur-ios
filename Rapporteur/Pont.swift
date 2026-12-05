@@ -78,6 +78,12 @@ final class Pont: NSObject, WKScriptMessageHandler {
     var surSonReunion: ((Bool, Double) -> Void)?
     var surParoleReunion: ((Bool, Double) -> Void)?
     var surVoixReunion: ((String, Int) -> Void)?
+    /// La réunion du panneau LUE pour le compte rendu (1.1.19) : un regard (la grille de
+    /// luminances en base 64, ou nil), l'image entière d'un regard (JPEG, ou nil), et l'oubli
+    /// de l'image gardée quand il n'y a plus lieu de lire.
+    var surRegarderReunion: ((Int, @escaping (String?) -> Void) -> Void)?
+    var surImageReunion: ((Int) -> Data?)?
+    var surOublierPrise: (() -> Void)?
     /// L'interprète vocal démarre ou s'arrête (1.1.14) : le contrôleur garde l'écran allumé.
     var surInterprete: ((Bool) -> Void)?
 
@@ -134,6 +140,8 @@ final class Pont: NSObject, WKScriptMessageHandler {
             }
         case "arreter":
             minuterieNiveau?.invalidate()
+            // L'enregistrement s'arrête : plus aucune image de la réunion n'est gardée.
+            surOublierPrise?()
             // L'interprète écoutait la copie : la session reste ouverte, sa voix ne se coupe pas.
             let garder = microInterprete.parCopie
             let proprietaire = proprietaireSeance
@@ -218,6 +226,33 @@ final class Pont: NSObject, WKScriptMessageHandler {
             // Règle 7 : les correspondants entendent l'interprète, le client en fond.
             surParoleReunion?(params["parler"] as? Bool ?? false, (params["niveau"] as? NSNumber)?.doubleValue ?? 1)
             repondre(id, ["ok": true])
+        case "regarderReunion":
+            /* La réunion du panneau, LUE pour le compte rendu (1.1.19 — voir LectureReunion).
+               Les serrures : notre page (vérifié plus haut), la salle des réunions EN LIGNE
+               seulement, et pendant un enregistrement. Hors de là, la grille rendue est vide
+               et l'image gardée est oubliée. Le panneau ajoute les siennes (ouvert, sur un
+               service de réunion connu). */
+            let jeton = (params["jeton"] as? NSNumber)?.intValue ?? 0
+            guard jeton != 0, enregistreur.enCours, LectureReunion.salleEnLigne(vue?.url),
+                  let regarder = surRegarderReunion else {
+                surOublierPrise?()
+                repondre(id, ["vue": ""])
+                return
+            }
+            regarder(jeton) { [weak self] grille in
+                self?.repondre(id, ["vue": grille ?? ""])
+            }
+        case "imageReunion":
+            // L'image entière du regard que la salle garde — le dernier seulement.
+            let jeton = (params["jeton"] as? NSNumber)?.intValue ?? 0
+            guard jeton != 0, enregistreur.enCours, LectureReunion.salleEnLigne(vue?.url),
+                  let donnees = surImageReunion?(jeton) else {
+                repondre(id, ["type": ""])
+                return
+            }
+            envoyerParMorceaux(id, donnees) { [weak self] in
+                self?.repondre(id, ["type": "image/jpeg"])
+            }
         case "voixReunion":
             // Un morceau de la voix de l'interprète, une dizaine par seconde : sans réponse.
             if let morceau = params["morceau"] as? String, let taux = (params["taux"] as? NSNumber)?.intValue {
