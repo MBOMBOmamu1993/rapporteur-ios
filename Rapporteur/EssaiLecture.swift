@@ -13,12 +13,29 @@ import WebKit
 ///     LECTURE essai page  moyenne=…  → du texte sur fond sombre : une grille sombre ;
 ///     LECTURE essai video moyenne=…  → une diapositive claire jouée EN VIDÉO sur une page
 ///                                      noire : claire si la vidéo est dans la photo, noire sinon.
+///
+/// Le verdict s'écrit au journal ET dans un fichier du conteneur (`Library/Caches/essai-lecture.txt`) :
+/// le journal du simulateur d'iOS 27 ne rend plus le texte des messages (« compose failure »), et le
+/// workflow ne pouvait plus y lire les deux lignes.
 enum EssaiLecture {
     static var demande: Bool { ProcessInfo.processInfo.arguments.contains("-essaiLecture") }
 
     private static var vue: WKWebView?
 
+    private static var fichier: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("essai-lecture.txt")
+    }
+
+    private static func noter(_ ligne: String) {
+        NSLog("%@", ligne)
+        guard let fichier = fichier else { return }
+        let deja = (try? String(contentsOf: fichier, encoding: .utf8)) ?? ""
+        try? (deja + ligne + "\n").write(to: fichier, atomically: true, encoding: .utf8)
+    }
+
     static func lancer(dans hote: UIView) {
+        if let fichier = fichier { try? FileManager.default.removeItem(at: fichier) }
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -35,12 +52,11 @@ enum EssaiLecture {
         PanneauReunion.prendre(vue) { image in
             guard let image = image, let points = image.cgImage,
                   let grille = LectureReunion.grille(de: points) else {
-                NSLog("LECTURE essai %@ ECHEC image absente", nom)
+                noter("LECTURE essai \(nom) ECHEC image absente")
                 return
             }
             let jpeg = image.jpegData(compressionQuality: 0.6)?.count ?? 0
-            NSLog("LECTURE essai %@ moyenne=%ld image=%ldx%ld jpeg=%ld FIN", nom,
-                  LectureReunion.moyenne(grille), points.width, points.height, jpeg)
+            noter("LECTURE essai \(nom) moyenne=\(LectureReunion.moyenne(grille)) image=\(points.width)x\(points.height) jpeg=\(jpeg) FIN")
         }
     }
 

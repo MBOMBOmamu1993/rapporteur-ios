@@ -10,6 +10,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      xcode:
+        description: "Version de Xcode à essayer, ex. 27.2 ou « dernier » (vide : celle de la publication)"
+        required: false
+        default: ""
+
+env:
+  # Le Xcode de la publication (publier.yml porte la même valeur). Le SDK iOS 27 qu'Apple exige à
+  # partir d'avril 2027 (ITMS-90725), mais PAS plus récent que le 27.0 pour l'instant : à partir du
+  # SDK 27.1, l'iPhone Duo affiche l'application bord à bord et la pastille d'état de son écran
+  # extérieur (heure, wifi) recouvre la page, qui n'y est pas adaptée. Avec le 27.0, la colonne
+  # d'état reste réservée. Comparé dans les runs 56 (Xcode 27.0) et 57 (Xcode 27.2) du 05/12/2026.
+  XCODE_RETENU: "27.0"
 
 jobs:
   simulateur:
@@ -17,17 +30,42 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        appareil: [iPhone, iPad]
-    runs-on: macos-15
+        # « iPhone » = un iPhone ordinaire ; « iPhone Duo » = le pliable (ses deux écrans sont
+        # photographiés), que le SDK iOS 27 affiche en plein écran — le SDK 26 le laissait
+        # centré, entouré de vide.
+        appareil: [iPhone, iPhone Duo, iPad]
+    # L'image de GitHub qui porte Xcode 27 ; on compile et on essaie ici avec le même Xcode
+    # que la publication.
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Choisir Xcode
+        env:
+          XCODE_VOULU: ${{ inputs.xcode }}
         run: |
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          # Les Xcode de l'image, rangés d'après leur VRAI numéro de version, lu dans
+          # version.plist : les noms trompent (« Xcode_27.app » est le 27.0, pas le dernier).
+          installes="$(for x in /Applications/Xcode_*.app; do
+            v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$x/Contents/version.plist" 2>/dev/null)" || continue
+            printf '%s\t%s\n' "$v" "$x"
+          done | sort -V)"
+          # Celui de la publication ; lancé à la main, une autre version ou « dernier », pour
+          # comparer deux SDK. Une version absente de l'image arrête tout : on ne glisse jamais
+          # en silence vers un autre SDK.
+          voulu="${XCODE_VOULU:-$XCODE_RETENU}"
+          if [ "$voulu" = "dernier" ]; then
+            choisi="$(printf '%s\n' "$installes" | tail -1 | cut -f2)"
+          else
+            # « 27.0 » et « 27 » désignent le même Xcode : on compare sans les « .0 » de fin.
+            choisi="$(printf '%s\n' "$installes" | awk -F'\t' -v v="$voulu" 'function net(s) { sub(/(\.0)+$/, "", s); return s } net($1) == net(v) { print $2 }' | tail -1)"
+          fi
+          [ -n "$choisi" ] || { echo "::error::Xcode $voulu n'est pas installé sur cette image."; exit 1; }
+          sudo xcode-select -s "$choisi"
           xcodebuild -version
+          echo "SDK iOS : $(xcrun --sdk iphoneos --show-sdk-version)"
 
       - name: Tester les cadres Cloudflare, la connexion, les liens de réunion et les réunions gardées
         run: |
@@ -52,6 +90,32 @@ jobs:
             RAPPORTEUR_EQUIPE= \
             -quiet
 
+      - name: Archiver pour un appareil, sans signer — ce que fera la publication
+        if: matrix.appareil == 'iPhone'
+        run: |
+          # La même commande que publier.yml, sans l'équipe ni le téléversement : la construction
+          # « Release » vers un appareil doit passer ICI, avec ce Xcode, avant le jour de publier.
+          xcodebuild archive \
+            -project Rapporteur.xcodeproj \
+            -scheme Rapporteur \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Rapporteur.xcarchive \
+            RAPPORTEUR_EQUIPE= \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+          # Le SDK que porterait l'application publiée : c'est lui qu'Apple regarde (ITMS-90725).
+          fiche=build/Rapporteur.xcarchive/Products/Applications/Rapporteur.app/Info.plist
+          plutil -p "$fiche" | grep -E "DTSDKName|DTXcode\"|DTPlatformVersion|MinimumOSVersion"
+          sdk="$(plutil -extract DTSDKName raw "$fiche")"
+          case "$sdk" in
+            iphoneos2[7-9]*|iphoneos[3-9][0-9]*) echo "SDK de l'archive : $sdk" ;;
+            *) echo "::error::L'archive porte le SDK $sdk : Apple demande le SDK iOS 27 ou plus récent."; exit 1 ;;
+          esac
+
       - name: Vérifier le paquet
         run: |
           app=$(find build/Build/Products -name "Rapporteur.app" -type d | head -1)
@@ -64,17 +128,39 @@ jobs:
           APPAREIL: ${{ matrix.appareil }}
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json,sys,os
+          import json,sys,os,re
           d=json.load(sys.stdin)["devices"]
-          tel=[x for k in d for x in d[k] if x["name"].startswith(os.environ["APPAREIL"]) and "iOS" in k]
-          tel.sort(key=lambda x: x["name"])
-          print(tel[-1]["udid"]); print(tel[-1]["name"], file=sys.stderr)')
+          nom=os.environ["APPAREIL"]
+          def convient(n):
+              # « iPhone » = un iPhone ordinaire : le pliable a sa propre ligne de la matrice.
+              if nom == "iPhone":
+                  return n.startswith("iPhone") and not n.startswith("iPhone Duo")
+              return n.startswith(nom)
+          def systeme(k):
+              return tuple(int(c) for c in re.findall("[0-9]+", k.split("iOS")[-1]))
+          # Le système le plus récent, puis le dernier par nom.
+          tel=sorted((systeme(k), x["name"], x["udid"]) for k in d if "iOS" in k for x in d[k] if convient(x["name"]))
+          print(tel[-1][2]); print(tel[-1][1], "— iOS", ".".join(map(str, tel[-1][0])), file=sys.stderr)')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           # La langue du téléphone : français, comme les clients.
           xcrun simctl spawn "$UDID" defaults write "Apple Global Domain" AppleLanguages -array fr-FR
           xcrun simctl spawn "$UDID" defaults write "Apple Global Domain" AppleLocale -string fr_FR
+          # La prise de vue : `simctl io screenshot` refuse de choisir quand le simulateur a deux
+          # écrans (l'iPhone Duo : l'écran extérieur et le grand écran déplié) ; on les garde alors
+          # tous les deux, captures/<nom>-ecran<N>.png.
+          cat > "$RUNNER_TEMP/photographier" <<'SH'
+          #!/bin/bash
+          mkdir -p captures
+          if xcrun simctl io "$UDID" screenshot "captures/$1.png" 2> "$RUNNER_TEMP/photo.err"; then exit 0; fi
+          ecrans="$(grep -o -E -e '--display=[0-9]+' "$RUNNER_TEMP/photo.err" | cut -d= -f2)"
+          if [ -z "$ecrans" ]; then cat "$RUNNER_TEMP/photo.err" >&2; exit 1; fi
+          for e in $ecrans; do
+            xcrun simctl io "$UDID" screenshot --display="$e" "captures/$1-ecran$e.png" || exit 1
+          done
+          SH
+          chmod +x "$RUNNER_TEMP/photographier"
 
       - name: Installer, lancer, photographier
         run: |
@@ -82,13 +168,13 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" com.lerapporteur.mobile
           sleep 20
-          xcrun simctl io "$UDID" screenshot captures/1-accueil.png
+          "$RUNNER_TEMP/photographier" 1-accueil
           # L'application vit-elle encore ? (un plantage au lancement la ferait disparaître)
           xcrun simctl spawn "$UDID" launchctl list | grep -q "com.lerapporteur.mobile" && echo "processus vivant"
           # Le lien de retour de connexion : un faux billet doit mener à /connexion?expire=1 — pas planter.
           xcrun simctl openurl "$UDID" "rapporteur://connexion?billet=essai-banc"
           sleep 8
-          xcrun simctl io "$UDID" screenshot captures/2-lien-connexion.png
+          "$RUNNER_TEMP/photographier" 2-lien-connexion
           xcrun simctl spawn "$UDID" launchctl list | grep -q "com.lerapporteur.mobile" && echo "processus vivant après le lien"
           # Le journal de l'application, pour lire une erreur éventuelle.
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Rapporteur"' --style compact > captures/journal.txt 2>&1 || true
@@ -104,8 +190,13 @@ jobs:
           sleep 2
           xcrun simctl launch "$UDID" com.lerapporteur.mobile -essaiLecture 1
           sleep 24
-          xcrun simctl io "$UDID" screenshot captures/3-essai-lecture.png
-          xcrun simctl spawn "$UDID" log show --last 2m --predicate 'process == "Rapporteur" AND eventMessage CONTAINS "LECTURE essai"' --style compact > captures/lecture.txt 2>&1 || true
+          "$RUNNER_TEMP/photographier" 3-essai-lecture
+          # Le verdict se lit dans le fichier que le banc écrit dans le conteneur de l'application :
+          # le journal du simulateur d'iOS 27 ne rend plus le texte des messages (« compose failure »).
+          # Le journal reste lu à la suite, pour les simulateurs qui le rendent encore.
+          conteneur="$(xcrun simctl get_app_container "$UDID" com.lerapporteur.mobile data)"
+          cat "$conteneur/Library/Caches/essai-lecture.txt" > captures/lecture.txt 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 2m --predicate 'process == "Rapporteur" AND eventMessage CONTAINS "LECTURE essai"' --style compact >> captures/lecture.txt 2>&1 || true
           cat captures/lecture.txt
           python3 - <<'PY'
           import re

@@ -143,11 +143,27 @@ essayez-en un autre.
 
 Deux pièges déjà franchis, corrigés dans `publier.yml` — ne les rouvrez pas :
 
-- **Le Xcode n'est jamais épinglé.** L'image macOS de GitHub ne garde que les
-  runtimes de simulateur du Xcode courant ; sur une version plus ancienne,
-  `actool` refuse le catalogue d'icônes (« No simulator runtime version …
-  available to use with iphonesimulator SDK »), alors même que l'on compile
-  pour un appareil. Le workflow prend le plus récent des `Xcode_*.app`.
+- **Le Xcode est choisi, et le même partout.** `publier.yml` et `construire.yml`
+  portent la même valeur `XCODE_RETENU` (aujourd'hui **27.0**, sur l'image
+  `xcode-27` de GitHub) : on ne publie qu'avec le Xcode qui a été essayé dans
+  les simulateurs. Deux raisons à ce choix :
+  - Apple exige le **SDK iOS 27** à partir d'avril 2027 (avertissement
+    ITMS-90725, reçu pour le build 23 de la 1.1.19, compilé avec le SDK 26.2) ;
+  - mais **pas plus récent que le 27.0 pour l'instant** : à partir du SDK 27.1,
+    l'iPhone Duo affiche l'application bord à bord et la pastille d'état de son
+    écran extérieur recouvre la page, qui n'y est pas adaptée. Avant de monter
+    la valeur, lancer « Construire » à la main avec la nouvelle version
+    (`gh workflow run construire.yml -f xcode=27.2`) et regarder les captures
+    de l'iPhone Duo.
+
+  Le Xcode se reconnaît à son vrai numéro de version (`version.plist`), pas à
+  son nom : `Xcode_27.app` est le 27.0. Si la version voulue n'est plus sur
+  l'image, le workflow s'arrête — il ne glisse jamais vers un autre SDK. Rappel
+  d'un piège ancien : `actool` refuse le catalogue d'icônes (« No simulator
+  runtime version … available to use with iphonesimulator SDK ») quand l'image
+  n'a pas le runtime de simulateur du Xcode choisi, alors même que l'on compile
+  pour un appareil ; `construire.yml` archive donc aussi pour un appareil, sans
+  signer, pour le voir avant le jour de publier.
 - **L'archive n'est pas signée.** Signée, `xcodebuild archive` réclame un
   profil *iOS App Development*, qu'Apple refuse de fabriquer tant que l'équipe
   ne déclare aucun appareil — et nous n'en avons pas. On archive donc avec

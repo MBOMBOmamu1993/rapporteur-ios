@@ -110,6 +110,22 @@ final class ControleurPrincipal: UIViewController, WKNavigationDelegate, WKUIDel
         #endif
     }
 
+    /// Sur iPad, la fenêtre porte ses commandes (fermer, réduire, disposer) dans son coin du haut,
+    /// PAR-DESSUS le contenu : construite avec le SDK iOS 27, l'application n'a plus de bandeau
+    /// réservé, et la zone sûre ne compte pas ces commandes — elles recouvraient le logo de la page.
+    /// On ajoute donc leur hauteur à la zone sûre du haut : la page (`env(safe-area-inset-top)`) et
+    /// le panneau de réunion descendent sous elles. La mesure se prend sur la FENÊTRE, que nos
+    /// propres marges ne déplacent pas : pas de boucle. Sur un iPhone, l'écart est nul.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard #available(iOS 26.0, *), let fenetre = view.window else { return }
+        let sousLesCommandes = fenetre.layoutGuide(for: .safeArea(cornerAdaptation: .vertical)).layoutFrame.minY
+        let ecart = max(0, sousLesCommandes - fenetre.safeAreaInsets.top)
+        if abs(additionalSafeAreaInsets.top - ecart) > 0.5 {
+            additionalSafeAreaInsets.top = ecart
+        }
+    }
+
     override var preferredStatusBarStyle: UIStatusBarStyle { panneauOuvert ? .lightContent : .default }
 
     // MARK: - La réunion tenue sur ce téléphone, DANS l'application
