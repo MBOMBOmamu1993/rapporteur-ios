@@ -24,7 +24,10 @@ on:
 jobs:
   archiver:
     name: Archiver, signer, téléverser
-    runs-on: macos-15
+    # Xcode 27 : à partir d'avril 2027, App Store Connect n'accepte plus qu'un build fait
+    # avec le SDK iOS 27 ou plus récent (avertissement ITMS-90725, reçu pour le build 23
+    # de la 1.1.19, compilé avec le SDK 26.2 de l'image macos-15).
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -36,9 +39,20 @@ jobs:
           # courant, et un Xcode plus ancien fait échouer actool sur le
           # catalogue d'icônes (« No simulator runtime version … available »),
           # alors même que nous compilons pour un appareil.
-          dernier="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          # Le plus récent d'après son VRAI numéro de version : les noms trompent
+          # (« Xcode_27.app » est le 27.0, pas le dernier).
+          dernier="$(for x in /Applications/Xcode_*.app; do
+            v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$x/Contents/version.plist" 2>/dev/null)" || continue
+            printf '%s\t%s\n' "$v" "$x"
+          done | sort -V | tail -1 | cut -f2)"
           if [ -n "$dernier" ]; then sudo xcode-select -s "$dernier"; fi
           xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "SDK iOS : $sdk"
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "::error::SDK iOS $sdk : App Store Connect demande le SDK iOS 27 ou plus récent (ITMS-90725)."
+            exit 1
+          fi
 
       - name: Installer XcodeGen
         run: brew install xcodegen

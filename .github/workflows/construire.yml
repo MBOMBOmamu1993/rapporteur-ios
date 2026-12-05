@@ -17,8 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        appareil: [iPhone, iPad]
-    runs-on: macos-15
+        # « iPhone » = un iPhone ordinaire ; « iPhone Duo » = le pliable, que le SDK iOS 27
+        # affiche en plein écran (le SDK 26 le laissait centré, entouré de vide).
+        appareil: [iPhone, iPhone Duo, iPad]
+    # Xcode 27 : Apple n'accepte plus, à partir d'avril 2027, qu'un build fait avec le SDK
+    # iOS 27 ou plus récent (avertissement ITMS-90725). On compile et on essaie ici avec le
+    # même Xcode que la publication.
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +31,15 @@ jobs:
       - name: Choisir Xcode
         run: |
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          # Le plus récent d'après son VRAI numéro de version : les noms trompent
+          # (« Xcode_27.app » est le 27.0, pas le dernier).
+          dernier="$(for x in /Applications/Xcode_*.app; do
+            v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$x/Contents/version.plist" 2>/dev/null)" || continue
+            printf '%s\t%s\n' "$v" "$x"
+          done | sort -V | tail -1 | cut -f2)"
+          sudo xcode-select -s "$dernier"
           xcodebuild -version
+          echo "SDK iOS : $(xcrun --sdk iphoneos --show-sdk-version)"
 
       - name: Tester les cadres Cloudflare, la connexion, les liens de réunion et les réunions gardées
         run: |
@@ -64,11 +76,19 @@ jobs:
           APPAREIL: ${{ matrix.appareil }}
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json,sys,os
+          import json,sys,os,re
           d=json.load(sys.stdin)["devices"]
-          tel=[x for k in d for x in d[k] if x["name"].startswith(os.environ["APPAREIL"]) and "iOS" in k]
-          tel.sort(key=lambda x: x["name"])
-          print(tel[-1]["udid"]); print(tel[-1]["name"], file=sys.stderr)')
+          nom=os.environ["APPAREIL"]
+          def convient(n):
+              # « iPhone » = un iPhone ordinaire : le pliable a sa propre ligne de la matrice.
+              if nom == "iPhone":
+                  return n.startswith("iPhone") and not n.startswith("iPhone Duo")
+              return n.startswith(nom)
+          def systeme(k):
+              return tuple(int(c) for c in re.findall("[0-9]+", k.split("iOS")[-1]))
+          # Le système le plus récent, puis le dernier par nom.
+          tel=sorted((systeme(k), x["name"], x["udid"]) for k in d if "iOS" in k for x in d[k] if convient(x["name"]))
+          print(tel[-1][2]); print(tel[-1][1], "— iOS", ".".join(map(str, tel[-1][0])), file=sys.stderr)')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
