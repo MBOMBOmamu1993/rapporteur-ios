@@ -95,6 +95,20 @@ jobs:
           # La langue du téléphone : français, comme les clients.
           xcrun simctl spawn "$UDID" defaults write "Apple Global Domain" AppleLanguages -array fr-FR
           xcrun simctl spawn "$UDID" defaults write "Apple Global Domain" AppleLocale -string fr_FR
+          # La prise de vue : `simctl io screenshot` refuse de choisir quand le simulateur a deux
+          # écrans (l'iPhone Duo : l'écran extérieur et le grand écran déplié) ; on les garde alors
+          # tous les deux, captures/<nom>-ecran<N>.png.
+          cat > "$RUNNER_TEMP/photographier" <<'SH'
+          #!/bin/bash
+          mkdir -p captures
+          if xcrun simctl io "$UDID" screenshot "captures/$1.png" 2> "$RUNNER_TEMP/photo.err"; then exit 0; fi
+          ecrans="$(grep -o -E -e '--display=[0-9]+' "$RUNNER_TEMP/photo.err" | cut -d= -f2)"
+          if [ -z "$ecrans" ]; then cat "$RUNNER_TEMP/photo.err" >&2; exit 1; fi
+          for e in $ecrans; do
+            xcrun simctl io "$UDID" screenshot --display="$e" "captures/$1-ecran$e.png" || exit 1
+          done
+          SH
+          chmod +x "$RUNNER_TEMP/photographier"
 
       - name: Installer, lancer, photographier
         run: |
@@ -102,13 +116,13 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" com.lerapporteur.mobile
           sleep 20
-          xcrun simctl io "$UDID" screenshot captures/1-accueil.png
+          "$RUNNER_TEMP/photographier" 1-accueil
           # L'application vit-elle encore ? (un plantage au lancement la ferait disparaître)
           xcrun simctl spawn "$UDID" launchctl list | grep -q "com.lerapporteur.mobile" && echo "processus vivant"
           # Le lien de retour de connexion : un faux billet doit mener à /connexion?expire=1 — pas planter.
           xcrun simctl openurl "$UDID" "rapporteur://connexion?billet=essai-banc"
           sleep 8
-          xcrun simctl io "$UDID" screenshot captures/2-lien-connexion.png
+          "$RUNNER_TEMP/photographier" 2-lien-connexion
           xcrun simctl spawn "$UDID" launchctl list | grep -q "com.lerapporteur.mobile" && echo "processus vivant après le lien"
           # Le journal de l'application, pour lire une erreur éventuelle.
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Rapporteur"' --style compact > captures/journal.txt 2>&1 || true
@@ -124,8 +138,13 @@ jobs:
           sleep 2
           xcrun simctl launch "$UDID" com.lerapporteur.mobile -essaiLecture 1
           sleep 24
-          xcrun simctl io "$UDID" screenshot captures/3-essai-lecture.png
-          xcrun simctl spawn "$UDID" log show --last 2m --predicate 'process == "Rapporteur" AND eventMessage CONTAINS "LECTURE essai"' --style compact > captures/lecture.txt 2>&1 || true
+          "$RUNNER_TEMP/photographier" 3-essai-lecture
+          # Le verdict se lit dans le fichier que le banc écrit dans le conteneur de l'application :
+          # le journal du simulateur d'iOS 27 ne rend plus le texte des messages (« compose failure »).
+          # Le journal reste lu à la suite, pour les simulateurs qui le rendent encore.
+          conteneur="$(xcrun simctl get_app_container "$UDID" com.lerapporteur.mobile data)"
+          cat "$conteneur/Library/Caches/essai-lecture.txt" > captures/lecture.txt 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 2m --predicate 'process == "Rapporteur" AND eventMessage CONTAINS "LECTURE essai"' --style compact >> captures/lecture.txt 2>&1 || true
           cat captures/lecture.txt
           python3 - <<'PY'
           import re
