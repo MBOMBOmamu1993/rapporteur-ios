@@ -15,7 +15,7 @@ n'est pas utilisé ici.
 Ce que vous faites vous-même — je ne peux ni créer le compte ni payer.
 
 1. **Un identifiant Apple avec l'authentification à deux facteurs**, à votre
-   nom, avec une adresse que vous lisez (fellybokota@gmail.com convient : c'est
+   nom, avec une adresse que vous lisez (votre adresse personnelle convient : c'est
    celle de vos autres comptes). Créez-le sur https://appleid.apple.com si
    besoin, et activez la validation en deux étapes — l'inscription la refuse
    sinon.
